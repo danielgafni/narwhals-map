@@ -16,6 +16,7 @@ Supported Narwhals backends:
   - Arrow
   - DuckDB
   - Ibis
+  - pandas (pyarrow-backed columns)
   - Polars (via [`polars-map`](https://pypi.org/project/polars-map/))
 
 Currently monkey-patches Narwhals to expose a new `nw.col.map` namespace.

@@ -3,6 +3,7 @@ from typing import Any, Callable, NamedTuple
 import duckdb
 import ibis.expr.datatypes.core
 import narwhals as nw
+import pandas as pd
 import polars as pl
 import polars_map
 import pyarrow as pa
@@ -15,13 +16,14 @@ Impl = nw.Implementation
 
 BACKENDS: list[tuple[Impl, bool]] = [
     (Impl.PYARROW, False),
+    (Impl.PANDAS, False),
     (Impl.POLARS, False),
     (Impl.POLARS, True),
     (Impl.IBIS, True),
     (Impl.DUCKDB, True),
 ]
 
-SERIES_BACKENDS: list[Impl] = [Impl.PYARROW, Impl.POLARS]
+SERIES_BACKENDS: list[Impl] = [Impl.PYARROW, Impl.PANDAS, Impl.POLARS]
 
 # DuckDB exposes every type as a single `DuckDBPyType`, distinguished by `.id`,
 # so we assert with a predicate rather than an `isinstance` class check.
@@ -41,6 +43,8 @@ def _get_native_col_dtype(
     """Extract a column's dtype from a native frame."""
     if impl == Impl.PYARROW:
         return native.schema.field(col).type  # type: ignore[union-attr]
+    elif impl == Impl.PANDAS:
+        return native[col].dtype  # type: ignore[union-attr]
     elif impl == Impl.IBIS:
         return native.schema()[col]  # type: ignore[union-attr]
     elif impl == Impl.POLARS:
@@ -92,11 +96,18 @@ def _pa_table_to_polars_map(pa_table: pa.Table) -> "pl.DataFrame":
     return polars_map.from_arrow(pa_table)  # pyrefly: ignore [bad-return]
 
 
+def _pa_table_to_pandas_arrow(pa_table: pa.Table) -> "pd.DataFrame":
+    """Convert a PyArrow table to a pandas DataFrame with pyarrow-backed columns."""
+    return pa_table.to_pandas(types_mapper=pd.ArrowDtype)
+
+
 def _make_native_df(
     pa_table: pa.Table, impl: Impl, lazy: bool
 ) -> "pl.DataFrame | pl.LazyFrame | pa.Table | ibis.Table | duckdb.DuckDBPyRelation":
     if impl == Impl.PYARROW:
         return pa_table
+    elif impl == Impl.PANDAS:
+        return _pa_table_to_pandas_arrow(pa_table)
     elif impl == Impl.IBIS:
         import ibis
 
@@ -126,6 +137,8 @@ def map_test_data(pa_table: pa.Table, key: Any, expected: list[Any], impl: Impl,
 def series_test_data(pa_table: pa.Table, key: Any, expected: list[Any], impl: Impl) -> SeriesTestData:
     if impl == Impl.PYARROW:
         series = nw.from_native(pa_table)["map_col"]
+    elif impl == Impl.PANDAS:
+        series = nw.from_native(_pa_table_to_pandas_arrow(pa_table))["map_col"]
     else:
         pl_series = _pa_table_to_polars_map(pa_table)["map_col"]  # pyrefly: ignore [bad-index]
         series = nw.from_native(pl_series, series_only=True)
@@ -266,8 +279,13 @@ def test_schema_map_dtype(map_dtype_native: tuple[Impl, Any]) -> None:
     assert EXPECTED_NATIVE_MAP_DTYPE[impl](map_dtype)
 
 
+# The `preserve_map_polars` gate patches only the Arrow -> Polars bridge, so it does not
+# cover the pandas-backed `to_polars` path; pandas is excluded from these checks.
+TO_POLARS_BACKENDS: list[tuple[Impl, bool]] = [(impl, lazy) for impl, lazy in BACKENDS if impl != Impl.PANDAS]
+
+
 @fixture
-@parametrize("impl, lazy", BACKENDS)
+@parametrize("impl, lazy", TO_POLARS_BACKENDS)
 def to_polars_test_data(impl: Impl, lazy: bool) -> Frame:
     return nw.from_native(_make_native_df(_MAP_DTYPE_PA_TABLE, impl, lazy))
 
@@ -284,7 +302,7 @@ def test_to_polars_preserves_map_when_enabled(to_polars_test_data: Frame) -> Non
 
 # Only Arrow-derived frames go through the `pl.from_arrow` downgrade; a native
 # Polars frame already holds a `polars_map.Map` and preserves it regardless.
-ARROW_DERIVED_BACKENDS: list[tuple[Impl, bool]] = [(impl, lazy) for impl, lazy in BACKENDS if impl != Impl.POLARS]
+ARROW_DERIVED_BACKENDS: list[tuple[Impl, bool]] = [(impl, lazy) for impl, lazy in TO_POLARS_BACKENDS if impl != Impl.POLARS]
 
 
 @fixture

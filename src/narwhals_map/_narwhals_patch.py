@@ -30,6 +30,17 @@ try:
 except ImportError:
     pass
 
+# --- pandas-like backend (optional; map columns are always pyarrow-backed) ---
+
+try:
+    from narwhals._pandas_like.series import PandasLikeSeries
+
+    from narwhals_map._pandas_like.series_map import PandasLikeSeriesMapNamespace
+
+    PandasLikeSeries.map = property(lambda self: PandasLikeSeriesMapNamespace(self))  # type: ignore[attr-defined]
+except ImportError:
+    pass
+
 # --- Polars backend (optional) ---
 
 try:
@@ -56,6 +67,23 @@ try:
         return _polars_map.to_arrow_array(self.native)
 
     PolarsSeries.to_arrow = _polars_series_to_arrow  # type: ignore[attr-defined]
+
+    # The reverse bridge: narwhals' Arrow -> Polars conversion uses
+    # `pl.from_arrow`, which has no Polars `Map` type to target and downgrades an
+    # Arrow `map<>` to `list<struct>`. Route through `polars-map` so Map columns
+    # materialise as `polars_map.Map` instead of losing their type.
+    from narwhals._arrow.dataframe import ArrowDataFrame
+    from narwhals._arrow.series import ArrowSeries as _ArrowSeries
+
+    def _arrow_df_to_polars(self):  # type: ignore[no-untyped-def]
+        return _polars_map.from_arrow(self.native)
+
+    ArrowDataFrame.to_polars = _arrow_df_to_polars  # type: ignore[attr-defined]
+
+    def _arrow_series_to_polars(self):  # type: ignore[no-untyped-def]
+        return _polars_map.from_arrow_array(self.native)
+
+    _ArrowSeries.to_polars = _arrow_series_to_polars  # type: ignore[attr-defined]
 except ImportError:
     pass
 
