@@ -14,6 +14,7 @@ expression/series namespace (e.g. `.map.get()`).
 
 Supported Narwhals backends:
   - Arrow
+  - DuckDB
   - Ibis
   - Polars (via [`polars-map`](https://pypi.org/project/polars-map/))
 

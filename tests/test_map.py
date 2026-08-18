@@ -1,5 +1,6 @@
-from typing import Any, NamedTuple
+from typing import Any, Callable, NamedTuple
 
+import duckdb
 import ibis.expr.datatypes.core
 import narwhals as nw
 import polars as pl
@@ -17,22 +18,26 @@ BACKENDS: list[tuple[Impl, bool]] = [
     (Impl.POLARS, False),
     (Impl.POLARS, True),
     (Impl.IBIS, True),
+    (Impl.DUCKDB, True),
 ]
 
 SERIES_BACKENDS: list[Impl] = [Impl.PYARROW, Impl.POLARS]
 
-EXPECTED_NATIVE_MAP_DTYPE: dict[Impl, type] = {
-    Impl.PYARROW: pa.MapType,
-    Impl.POLARS: polars_map.Map,
-    Impl.IBIS: ibis.expr.datatypes.core.Map,
+# DuckDB exposes every type as a single `DuckDBPyType`, distinguished by `.id`,
+# so we assert with a predicate rather than an `isinstance` class check.
+EXPECTED_NATIVE_MAP_DTYPE: dict[Impl, Callable[[Any], bool]] = {
+    Impl.PYARROW: lambda dtype: isinstance(dtype, pa.MapType),
+    Impl.POLARS: lambda dtype: isinstance(dtype, polars_map.Map),
+    Impl.IBIS: lambda dtype: isinstance(dtype, ibis.expr.datatypes.core.Map),
+    Impl.DUCKDB: lambda dtype: getattr(dtype, "id", None) == "map",
 }
 
 
 def _get_native_col_dtype(
-    native: pa.Table | pl.DataFrame | pl.LazyFrame | ibis.Table,
+    native: pa.Table | pl.DataFrame | pl.LazyFrame | ibis.Table | duckdb.DuckDBPyRelation,
     col: str,
     impl: Impl,
-) -> pa.DataType | pl.DataType | ibis.expr.datatypes.core.DataType:
+) -> Any:
     """Extract a column's dtype from a native frame."""
     if impl == Impl.PYARROW:
         return native.schema.field(col).type  # type: ignore[union-attr]
@@ -41,6 +46,8 @@ def _get_native_col_dtype(
     elif impl == Impl.POLARS:
         schema = native.collect_schema() if isinstance(native, pl.LazyFrame) else native.schema  # type: ignore[union-attr]
         return schema[col]
+    elif impl == Impl.DUCKDB:
+        return native.types[native.columns.index(col)]  # type: ignore[union-attr]
     raise NotImplementedError(f"Implementation {impl} is not supported")
 
 
@@ -85,13 +92,17 @@ def _pa_table_to_polars_map(pa_table: pa.Table) -> "pl.DataFrame":
     return polars_map.from_arrow(pa_table)  # pyrefly: ignore [bad-return]
 
 
-def _make_native_df(pa_table: pa.Table, impl: Impl, lazy: bool) -> "pl.DataFrame | pl.LazyFrame | pa.Table | ibis.Table":
+def _make_native_df(
+    pa_table: pa.Table, impl: Impl, lazy: bool
+) -> "pl.DataFrame | pl.LazyFrame | pa.Table | ibis.Table | duckdb.DuckDBPyRelation":
     if impl == Impl.PYARROW:
         return pa_table
     elif impl == Impl.IBIS:
         import ibis
 
         return ibis.memtable(pa_table)
+    elif impl == Impl.DUCKDB:
+        return duckdb.from_arrow(pa_table)
     elif impl == Impl.POLARS:
         df = _pa_table_to_polars_map(pa_table)
 
@@ -208,7 +219,7 @@ def test_from_dict_with_map_schema(from_dict_test_data: tuple[Impl, nw.DataFrame
 
     native = df.to_native()
     native_dtype = _get_native_col_dtype(native, "map_col", impl)
-    assert isinstance(native_dtype, EXPECTED_NATIVE_MAP_DTYPE[impl])
+    assert EXPECTED_NATIVE_MAP_DTYPE[impl](native_dtype)
 
 
 _TO_NATIVE_PA_TABLE = pa.table(
@@ -235,7 +246,7 @@ def test_to_native_keeps_map(to_native_test_data: tuple[Impl, Frame]) -> None:
     assert result.schema["1"].is_integer()
     native = result.to_native()
     map_dtype = _get_native_col_dtype(native, "map_col", impl)
-    assert isinstance(map_dtype, EXPECTED_NATIVE_MAP_DTYPE[impl])
+    assert EXPECTED_NATIVE_MAP_DTYPE[impl](map_dtype)
 
 
 _MAP_DTYPE_PA_TABLE = pa.table({"map_col": pa.array([[("a", 1)]], type=pa.map_(pa.string(), pa.int64()))})
@@ -252,7 +263,7 @@ def map_dtype_native(impl: Impl, lazy: bool) -> tuple[Impl, Any]:
 def test_schema_map_dtype(map_dtype_native: tuple[Impl, Any]) -> None:
     impl, native = map_dtype_native
     map_dtype = _get_native_col_dtype(native, "map_col", impl)
-    assert isinstance(map_dtype, EXPECTED_NATIVE_MAP_DTYPE[impl])
+    assert EXPECTED_NATIVE_MAP_DTYPE[impl](map_dtype)
 
 
 @fixture
