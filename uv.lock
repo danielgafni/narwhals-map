@@ -249,6 +249,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+duckdb = [
+    { name = "duckdb" },
+]
 ibis = [
     { name = "ibis-framework" },
 ]
@@ -283,13 +286,14 @@ test = [
 
 [package.metadata]
 requires-dist = [
+    { name = "duckdb", marker = "extra == 'duckdb'", specifier = ">=1.1" },
     { name = "ibis-framework", marker = "extra == 'ibis'", specifier = ">=12.0.0" },
     { name = "narwhals", git = "https://github.com/danielgafni/narwhals?branch=04-08-feat_recognize_map_datatype" },
     { name = "polars", marker = "extra == 'polars'", specifier = ">=1.39.3" },
     { name = "polars-map", marker = "extra == 'polars'", specifier = ">=0.2.1" },
     { name = "pyarrow", marker = "extra == 'pyarrow'", specifier = ">=23.0.1" },
 ]
-provides-extras = ["pyarrow", "polars", "ibis"]
+provides-extras = ["pyarrow", "polars", "ibis", "duckdb"]
 
 [package.metadata.requires-dev]
 dev = [

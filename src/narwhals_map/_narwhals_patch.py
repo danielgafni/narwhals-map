@@ -69,3 +69,14 @@ try:
     IbisExpr.map = property(lambda self: IbisExprMapNamespace(self))  # type: ignore[attr-defined]
 except ImportError:
     pass
+
+# --- DuckDB backend (optional) ---
+
+try:
+    from narwhals._duckdb.expr import DuckDBExpr
+
+    from narwhals_map._duckdb.expr_map import DuckDBExprMapNamespace
+
+    DuckDBExpr.map = property(lambda self: DuckDBExprMapNamespace(self))  # type: ignore[attr-defined]
+except ImportError:
+    pass

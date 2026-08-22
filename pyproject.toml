@@ -37,6 +37,9 @@ polars = [
 ibis = [
     "ibis-framework>=12.0.0",
 ]
+duckdb = [
+    "duckdb>=1.1",
+]
 
 [build-system]
 requires = ["uv_build>=0.10.4,<0.11.0"]
