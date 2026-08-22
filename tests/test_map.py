@@ -253,3 +253,147 @@ def test_schema_map_dtype(map_dtype_native: tuple[Impl, Any]) -> None:
     impl, native = map_dtype_native
     map_dtype = _get_native_col_dtype(native, "map_col", impl)
     assert isinstance(map_dtype, EXPECTED_NATIVE_MAP_DTYPE[impl])
+
+
+@fixture
+@parametrize("impl, lazy", BACKENDS)
+def to_polars_test_data(impl: Impl, lazy: bool) -> Frame:
+    return nw.from_native(_make_native_df(_MAP_DTYPE_PA_TABLE, impl, lazy))
+
+
+def _to_eager(frame: Frame) -> nw.DataFrame:
+    return frame.collect() if isinstance(frame, nw.LazyFrame) else frame  # pyrefly: ignore [bad-return]
+
+
+def test_to_polars_preserves_map_when_enabled(to_polars_test_data: Frame) -> None:
+    """Inside `preserve_map_polars()`, `to_polars()` keeps Map columns as `polars_map.Map`."""
+    with narwhals_map.preserve_map_polars():
+        assert isinstance(_to_eager(to_polars_test_data).to_polars().schema["map_col"], polars_map.Map)
+
+
+# Only Arrow-derived frames go through the `pl.from_arrow` downgrade; a native
+# Polars frame already holds a `polars_map.Map` and preserves it regardless.
+ARROW_DERIVED_BACKENDS: list[tuple[Impl, bool]] = [(impl, lazy) for impl, lazy in BACKENDS if impl != Impl.POLARS]
+
+
+@fixture
+@parametrize("impl, lazy", ARROW_DERIVED_BACKENDS)
+def arrow_derived_test_data(impl: Impl, lazy: bool) -> Frame:
+    return nw.from_native(_make_native_df(_MAP_DTYPE_PA_TABLE, impl, lazy))
+
+
+def test_to_polars_does_not_preserve_map_by_default(arrow_derived_test_data: Frame) -> None:
+    """Without `preserve_map_polars`, `to_polars()` keeps narwhals' default (Map not preserved).
+
+    Guards the opt-in contract: importing `narwhals_map` must not silently change
+    Arrow -> Polars conversion for unrelated code.
+    """
+    assert not isinstance(_to_eager(arrow_derived_test_data).to_polars().schema["map_col"], polars_map.Map)
+
+
+def test_series_to_polars_preserves_map_only_when_enabled() -> None:
+    """`Series.to_polars()` preserves the Map type only inside `preserve_map_polars()`."""
+    series = nw.from_native(_MAP_DTYPE_PA_TABLE)["map_col"]
+    assert not isinstance(series.to_polars().dtype, polars_map.Map)
+    with narwhals_map.preserve_map_polars():
+        assert isinstance(series.to_polars().dtype, polars_map.Map)
+
+
+def test_preserve_map_polars_as_decorator() -> None:
+    """`preserve_map_polars` also works as a decorator and restores state afterwards."""
+
+    @narwhals_map.preserve_map_polars
+    def _read() -> Any:
+        return nw.from_native(_MAP_DTYPE_PA_TABLE).to_polars().schema["map_col"]
+
+    assert isinstance(_read(), polars_map.Map)
+    assert not narwhals_map.Config.preserve_map_polars
+
+
+def test_config_global_toggle() -> None:
+    """`Config.preserve_map_polars` toggles the behavior process-wide."""
+    narwhals_map.Config.preserve_map_polars = True
+    try:
+        result = nw.from_native(_MAP_DTYPE_PA_TABLE).to_polars().schema["map_col"]
+        assert isinstance(result, polars_map.Map)
+    finally:
+        narwhals_map.Config.preserve_map_polars = False
+    assert not isinstance(nw.from_native(_MAP_DTYPE_PA_TABLE).to_polars().schema["map_col"], polars_map.Map)
+
+
+def test_preserve_map_polars_nested_restore() -> None:
+    """Nested scopes restore the enclosing value, not a hard-coded default."""
+    assert not narwhals_map.Config.preserve_map_polars
+    with narwhals_map.preserve_map_polars():
+        assert narwhals_map.Config.preserve_map_polars
+        with narwhals_map.preserve_map_polars():
+            assert narwhals_map.Config.preserve_map_polars
+        assert narwhals_map.Config.preserve_map_polars  # inner exit restores to enclosing True
+    assert not narwhals_map.Config.preserve_map_polars
+
+
+def test_preserve_map_polars_is_context_local() -> None:
+    """The switch is backed by a ContextVar, so a thread's scope does not leak out."""
+    import threading
+
+    seen_inside = []
+    seen_main_during = []
+
+    def worker() -> None:
+        with narwhals_map.preserve_map_polars():
+            seen_inside.append(narwhals_map.Config.preserve_map_polars)
+
+    assert not narwhals_map.Config.preserve_map_polars
+    t = threading.Thread(target=worker)
+    t.start()
+    t.join()
+    seen_main_during.append(narwhals_map.Config.preserve_map_polars)
+
+    assert seen_inside == [True]  # enabled inside the worker thread
+    assert seen_main_during == [False]  # never leaked into the main thread
+
+
+def test_preserve_map_polars_decorator_both_forms() -> None:
+    """`@preserve_map_polars` and `@preserve_map_polars()` are equivalent."""
+
+    @narwhals_map.preserve_map_polars
+    def bare() -> Any:
+        return nw.from_native(_MAP_DTYPE_PA_TABLE).to_polars().schema["map_col"]
+
+    @narwhals_map.preserve_map_polars()
+    def called() -> Any:
+        return nw.from_native(_MAP_DTYPE_PA_TABLE).to_polars().schema["map_col"]
+
+    assert isinstance(bare(), polars_map.Map)
+    assert isinstance(called(), polars_map.Map)
+    assert not narwhals_map.Config.preserve_map_polars
+
+
+@parametrize(
+    "value, expected",
+    [
+        ("1", True),
+        ("true", True),
+        ("TRUE", True),
+        ("yes", True),
+        ("on", True),
+        ("0", False),
+        ("false", False),
+        ("", False),
+        ("nonsense", False),
+    ],
+)
+def test_env_default(monkeypatch: Any, value: str, expected: bool) -> None:
+    """`Config.preserve_map_polars` default is read from NARWHALS_MAP_PRESERVE_MAP_POLARS."""
+    from narwhals_map._conversion import _env_default
+
+    monkeypatch.setenv("NARWHALS_MAP_PRESERVE_MAP_POLARS", value)
+    assert _env_default() is expected
+
+
+def test_env_default_unset(monkeypatch: Any) -> None:
+    """Defaults to False when the env var is unset."""
+    from narwhals_map._conversion import _env_default
+
+    monkeypatch.delenv("NARWHALS_MAP_PRESERVE_MAP_POLARS", raising=False)
+    assert _env_default() is False
