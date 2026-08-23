@@ -68,22 +68,8 @@ try:
 
     PolarsSeries.to_arrow = _polars_series_to_arrow  # type: ignore[attr-defined]
 
-    # The reverse bridge: narwhals' Arrow -> Polars conversion uses
-    # `pl.from_arrow`, which has no Polars `Map` type to target and downgrades an
-    # Arrow `map<>` to `list<struct>`. Route through `polars-map` so Map columns
-    # materialise as `polars_map.Map` instead of losing their type.
-    from narwhals._arrow.dataframe import ArrowDataFrame
-    from narwhals._arrow.series import ArrowSeries as _ArrowSeries
-
-    def _arrow_df_to_polars(self):  # type: ignore[no-untyped-def]
-        return _polars_map.from_arrow(self.native)
-
-    ArrowDataFrame.to_polars = _arrow_df_to_polars  # type: ignore[attr-defined]
-
-    def _arrow_series_to_polars(self):  # type: ignore[no-untyped-def]
-        return _polars_map.from_arrow_array(self.native)
-
-    _ArrowSeries.to_polars = _arrow_series_to_polars  # type: ignore[attr-defined]
+    # The reverse bridge (Arrow -> Polars `to_polars`) is opt-in and installed by
+    # `narwhals_map._conversion.apply()`, gated on `Config.preserve_map_polars`.
 except ImportError:
     pass
 

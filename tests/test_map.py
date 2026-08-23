@@ -29,6 +29,7 @@ SERIES_BACKENDS: list[Impl] = [Impl.PYARROW, Impl.PANDAS, Impl.POLARS]
 # so we assert with a predicate rather than an `isinstance` class check.
 EXPECTED_NATIVE_MAP_DTYPE: dict[Impl, Callable[[Any], bool]] = {
     Impl.PYARROW: lambda dtype: isinstance(dtype, pa.MapType),
+    Impl.PANDAS: lambda dtype: isinstance(dtype, pd.ArrowDtype) and pa.types.is_map(dtype.pyarrow_dtype),
     Impl.POLARS: lambda dtype: isinstance(dtype, polars_map.Map),
     Impl.IBIS: lambda dtype: isinstance(dtype, ibis.expr.datatypes.core.Map),
     Impl.DUCKDB: lambda dtype: getattr(dtype, "id", None) == "map",
