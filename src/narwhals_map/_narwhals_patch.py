@@ -30,6 +30,17 @@ try:
 except ImportError:
     pass
 
+# --- pandas-like backend (optional; map columns are always pyarrow-backed) ---
+
+try:
+    from narwhals._pandas_like.series import PandasLikeSeries
+
+    from narwhals_map._pandas_like.series_map import PandasLikeSeriesMapNamespace
+
+    PandasLikeSeries.map = property(lambda self: PandasLikeSeriesMapNamespace(self))  # type: ignore[attr-defined]
+except ImportError:
+    pass
+
 # --- Polars backend (optional) ---
 
 try:
@@ -56,6 +67,9 @@ try:
         return _polars_map.to_arrow_array(self.native)
 
     PolarsSeries.to_arrow = _polars_series_to_arrow  # type: ignore[attr-defined]
+
+    # The reverse bridge (Arrow -> Polars `to_polars`) is opt-in and installed by
+    # `narwhals_map._conversion.apply()`, gated on `Config.preserve_map_polars`.
 except ImportError:
     pass
 

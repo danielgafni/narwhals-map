@@ -30,6 +30,10 @@ dependencies = [
 pyarrow = [
     "pyarrow>=23.0.1",
 ]
+pandas = [
+    "pandas>=2.0.0",
+    "pyarrow>=23.0.1",
+]
 polars = [
     "polars>=1.39.3",
     "polars-map>=0.2.1",
